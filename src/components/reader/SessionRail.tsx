@@ -71,8 +71,7 @@ const SessionItem = memo(function SessionItem({
         </div>
         <div className="reader-session-sub">
           <span className="reader-session-summary">{session.summary || '（没有可显示的摘要）'}</span>
-        </div>
-        <div className="reader-session-foot">
+          <div className="reader-session-foot">
           <span className="reader-session-count" title="消息条数">
             {formatCount(session.messageCount)} 条
           </span>
@@ -103,6 +102,7 @@ const SessionItem = memo(function SessionItem({
             </span>
           ))}
           {badges?.tags && badges.tags.length > 2 ? <span className="reader-tag">+{badges.tags.length - 2}</span> : null}
+          </div>
         </div>
       </div>
     </button>
@@ -139,15 +139,12 @@ export const SessionRail = memo(function SessionRail({
           placeholder="搜索会话名 / wxid"
           aria-label="搜索会话"
         />
-        <div className="reader-rail-filters" role="tablist" aria-label="会话类型">
+        <div className="ui-segmented reader-rail-filters" role="group" aria-label="会话类型">
           {KIND_FILTERS.map((option) => (
             <button
               type="button"
               key={option.id}
-              className="chip"
-              role="tab"
-              aria-selected={kind === option.id}
-              data-active={kind === option.id ? 'true' : undefined}
+              aria-pressed={kind === option.id}
               onClick={() => onKind(option.id)}
             >
               {option.label}

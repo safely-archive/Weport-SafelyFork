@@ -34,7 +34,6 @@ import { identityForMessage } from '../components/reader/readerSource'
 import { ReaderImageScope } from '../components/reader/MessageBlocks'
 import { ReaderImageViewer } from '../components/reader/ReaderImageViewer'
 import { ReaderToolbar } from '../components/reader/ReaderToolbar'
-import { ReaderReplyDraft } from '../components/reader/ReaderReplyDraft'
 import { ReaderExportOptions } from '../components/reader/ReaderExportOptions'
 import { SessionRail } from '../components/reader/SessionRail'
 import { exportReaderSession, type ReaderExportOptions as ExportOptions } from '../components/reader/readerExport'
@@ -581,12 +580,6 @@ export default function ReaderPage({ accountId = '', openRequest, onCreatePoster
   )
 
   const gapText = channelGapText(channels)
-  const draftMessages = useMemo(() => {
-    const keys = new Set(picked)
-    return messages.filter((message) => keys.has(message.key))
-  }, [messages, picked])
-  // A changed source/selection gets a fresh consent and cannot display an old response.
-  const draftScopeKey = JSON.stringify([accountId, selectedId, timeWindow, loadingWindow, draftMessages])
 
   return (
     <ReaderImageScope.Provider value={accountId}>
@@ -631,7 +624,7 @@ export default function ReaderPage({ accountId = '', openRequest, onCreatePoster
           onResetWindow={handleResetWindow}
           loadingWindow={loadingWindow}
           exporting={exportState}
-          onExport={() => setExportOptionsOpen(value => !value)}
+          onExport={() => setExportOptionsOpen(true)}
           onCreatePoster={createPoster}
           posterEnabled={Boolean(onCreatePoster && picked.length > 0)}
           pickMode={pickMode}
@@ -646,20 +639,12 @@ export default function ReaderPage({ accountId = '', openRequest, onCreatePoster
 
         {selected && exportOptionsOpen && <ReaderExportOptions key={selected.id} busy={exportState.busy} onExport={runExport} onClose={() => setExportOptionsOpen(false)} />}
 
-        {selected && !channelMissing && <ReaderReplyDraft
-          key={draftScopeKey}
-          accountId={accountId}
-          sessionId={selected.id}
-          messages={draftMessages}
-          disabled={loadingWindow || Boolean(messagesError)}
-        />}
-
         {!selected && (
           <div className="reader-empty">
             <Search size={22} />
             <div className="reader-empty-title">选一个会话开始读</div>
             <div className="reader-empty-hint">
-              左列是全部会话（可搜索、可按群聊/私聊/公众号筛选）。阅读器只读本地数据，不会修改微信里的任何东西。
+              在左侧按名称搜索或按会话类型筛选。
             </div>
             {gapText && <div className="reader-empty-gap">{gapText}</div>}
           </div>
@@ -721,6 +706,7 @@ export default function ReaderPage({ accountId = '', openRequest, onCreatePoster
                 return (
                   <MessageRow
                     message={message}
+                    previous={index > 0 ? messages[index - 1] : undefined}
                     group={selected.kind === 'group'}
                     showDay={dayFlags[index] === true}
                     showUnreadAnchor={unreadKey === message.key}

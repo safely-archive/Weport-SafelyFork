@@ -239,6 +239,7 @@ interface ExportRequest {
   displayNamePreference?: 'group-nickname' | 'remark' | 'nickname'
   exportConcurrency?: number
   sessionIds?: string[]
+  onlyUnmuted?: boolean
 }
 
 interface ElectronApi {
@@ -569,6 +570,8 @@ interface ElectronApi {
     }>
     assignConsumer: (consumer: string, profileId: string) => Promise<{ success: boolean; error?: string }>
     testProfile: (input: { providerId: string; protocol?: string; baseUrl?: string; apiKey?: string }) => Promise<{ success: boolean; models?: string[]; status?: number; error?: string }>
+    restoreMissing: () => Promise<number>
+    exportChat: (id: string) => Promise<boolean>
     listChats: () => Promise<{ chats: Array<{ id: string; title: string; createdAt: number; updatedAt: number; memoryEnabled?: boolean; invocation?: { kind: 'automation'; taskId: string; runId?: string } }> }>
     createChat: (title?: string, options?: { memoryEnabled?: boolean }) => Promise<{ chat: { id: string; title: string; createdAt: number; updatedAt: number; memoryEnabled?: boolean; invocation?: { kind: 'automation'; taskId: string; runId?: string } } }>
     renameChat: (chatId: string, title: string) => Promise<{ success: boolean }>
@@ -585,16 +588,17 @@ interface ElectronApi {
       error?: string
     }>
     getChat: (chatId: string) => Promise<{
-      chat: { id: string; title: string; createdAt: number; updatedAt: number; memoryEnabled?: boolean; invocation?: { kind: 'automation'; taskId: string; runId?: string } }
+      chat: { id: string; title: string; createdAt: number; updatedAt: number; memoryEnabled?: boolean; accessScope?: import('../electron/services/dataAccessService').DataAccessScope; invocation?: { kind: 'automation'; taskId: string; runId?: string } }
       running: boolean
       workspaceDir: string
       memoryDir: string
+      codingDirectory?: string
       messages: Array<{
         id: string
         role: 'user' | 'assistant' | 'tool'
         content: string
         reasoning?: string
-        toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown>; friendly: string; ok: boolean; result?: string }>
+        toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown>; friendly: string; ok: boolean; result?: string; history?: import('../electron/services/ai/chatHistoryDisplay').ChatHistoryDisplay }>
         createdAt: number
         /** 本轮解码计时（ttft / decode / output tokens），用于消息尾部 tok/s 读数 */
         timing?: { ttftMs: number; decodeMs: number; outputTokens: number }
@@ -607,6 +611,7 @@ interface ElectronApi {
     listNotes: (chatId: string) => Promise<{ notes: Array<{ path: string; bytes: number; mtime: number; scope: 'memory' | 'notes' }> }>
     readNoteFile: (chatId: string, path: string) => Promise<{ content: string | null }>
     setMemoryEnabled: (chatId: string, enabled: boolean) => ReturnType<ElectronApi['ai']['getChat']>
+    selectCodingDirectory: (chatId: string, enabled: boolean) => Promise<{ directory?: string | null; cancelled?: boolean }>
     resolveEvidence: (id: string) => Promise<{ success: boolean; reference?: { accountId: string; sessionId: string; localId: string; idKind: 'local'; db: string; table: string; ts: number; contentHash: string }; message?: { content: string; sender: string; createTime: number; localType: number }; error?: string }>
     correctMemoryClaim: (value: { id: string; statement: string; correction: string }) => Promise<unknown>
     previewContext: (scope: { accountId: string; sessionIds: string[]; from: number; to: number }) => Promise<{ scope: { accountId: string; sessionIds: string[]; from: number; to: number }; text: string; snapshotAt: number; truncated: boolean }>
@@ -698,9 +703,11 @@ interface ElectronApi {
     deleteTask: (id: string) => Promise<boolean>
     runNow: (id: string) => Promise<{ success: boolean; error?: string }>
     listTranscripts: (taskId?: string) => Promise<Array<{ id: string; title: string; createdAt: number; updatedAt: number; invocation?: { kind: 'automation'; taskId: string; runId?: string } }>>
+    openTranscriptInAi: (id: string) => Promise<string>
     getTranscript: (id: string) => ReturnType<ElectronApi['ai']['getChat']>
     listRuns: (taskId?: string) => Promise<WeBotRun[]>
     listNotes: (options?: { taskId?: string; limit?: number }) => Promise<WeBotNote[]>
+    exportNote: (id: string) => Promise<boolean>
     getNote: (id: string) => Promise<WeBotNote | null>
     updateNote: (id: string, patch: { pinned?: boolean }) => Promise<WeBotNote | null>
     /** 逐条删除一条笔记（卡片右上角的 ✕）。 */
@@ -755,7 +762,7 @@ interface ElectronApi {
      * 和分身对话 —— **完全在本机完成**（人格档案 + 本地检索 + 用户自己的模型 API）。
      * `hint` 是给用户看的下一步指引（还没生成过克隆 / 模型 key 不可用）。
      */
-    chat: (cloneId: string, message: string, history?: Array<{ role: string; content: string }>, readerGuard?: { accountId: string; sessionId: string }) => Promise<{
+    chat: (cloneId: string, message: string, history?: Array<{ role: string; content: string }>) => Promise<{
       success: boolean
       reply?: string
       elapsedMs?: number

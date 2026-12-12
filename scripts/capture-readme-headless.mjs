@@ -35,10 +35,13 @@ const fixtures = ast.statements.filter(node =>
   }).join('\n')
 const preload = join(work, 'preload.cjs')
 await build({ entryPoints: ['electron/preload.ts'], outfile: preload, bundle: true, platform: 'node', external: ['electron'] })
+const catalog = join(work, 'catalog.cjs')
+await build({ entryPoints: ['electron/services/ai/providerCatalog.ts'], outfile: catalog, bundle: true, platform: 'node' })
 const channels = [...readFileSync('electron/preload.ts', 'utf8').matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map(match => match[1])
 const bootstrap = `
 const {app,BrowserWindow,ipcMain,session,shell,desktopCapturer,clipboard}=require('electron');
 const {join}=require('node:path');
+const { getProviderCatalog } = require(${JSON.stringify(catalog)});
 const APP_VERSION=${JSON.stringify(JSON.parse(readFileSync('package.json')).version)};
 const configService={getCacheBasePath:()=>${JSON.stringify(join(work, 'empty-cache'))},get:(key)=>({decryptKey:'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',contentProtectionEnabled:false,silentStartup:false,windowCloseBehavior:'tray'}[key])};
 const readdirSync=()=>[];
@@ -69,10 +72,10 @@ app.whenReady().then(async()=>{
  override('app:getUpdateStatus',()=>({status:'idle'}));
  override('dbpath:autoDetect',()=>({success:true,path:DEMO_DB_PATH}));
  override('config:updateWxidEntry',()=>({success:true}));
- override('task:status',()=>[]);
+ override('task:status',()=>globalThis.__readmeTaskStatus || {});
  override('bug-report:clear-images',()=>({success:true}));
- override('ai:getAssignments',()=>({success:true,consumers:[],profiles:demoAiSetup().profiles,activeProfileId:demoAiSetup().profiles[0].id}));
- override('ai:getConsumerAssignments',()=>({success:true,consumers:[],profiles:demoAiSetup().profiles,activeProfileId:demoAiSetup().profiles[0].id}));
+ override('ai:getAssignments',()=>({success:true,consumers:['chat','weclone','webot'].map(consumer=>({consumer,model:demoAiSetup().model,profileId:demoAiSetup().profiles[0].id,profileName:demoAiSetup().profiles[0].name,followsDefault:true})),profiles:demoAiSetup().profiles,activeProfileId:demoAiSetup().profiles[0].id}));
+ override('ai:getConsumerAssignments',()=>({success:true,consumers:['chat','weclone','webot'].map(consumer=>({consumer,model:demoAiSetup().model,profileId:demoAiSetup().profiles[0].id,profileName:demoAiSetup().profiles[0].name,followsDefault:true})),profiles:demoAiSetup().profiles,activeProfileId:demoAiSetup().profiles[0].id}));
  override('app:getLaunchAtStartupStatus',()=>({enabled:false,supported:true}));
  override('export:getExportLog',()=>null);
  override('mcp:getStatus',()=>({running:false,port:5032}));
@@ -87,8 +90,17 @@ app.whenReady().then(async()=>{
  override('snapshot:list',()=>({success:true,snapshots:[]}));
  override('backup:list',()=>({success:true,backups:[]}));
  override('storage:status',()=>({entries:['media','cache','search-index','archive-library','ai-data','ai-workspace','model-cache','exports'].map(kind=>({kind,path:'D:\\\\demo\\\\Weport\\\\'+kind,retention:['search-index','model-cache'].includes(kind)?'derived-rebuildable':'user-managed'})),relocation:null,cleanup:null,mediaPath:'D:\\\\demo\\\\Weport\\\\media',exportPath:DEMO_EXPORT_PATH}));
- override('weclone:chat',(_e,cloneId,message,history,guard)=>{globalThis.__readmeCalls.push({channel:'weclone:chat',cloneId,message,history,guard});return {success:true,reply:/Hello|weekend|park/.test(message)?'Sounds good. Let’s meet at three.':'可以，下午三点见。',meta:{cloneId,providerId:'demo-only',model:'synthetic-fixture'}}});
- override('export:exportSessions',(_e,root,options)=>{globalThis.__readmeCalls.push({channel:'export:exportSessions',root,options});return {success:true,successCount:1,failCount:0}});
+ override('weclone:chat',(_e,cloneId,message,history)=>{globalThis.__readmeCalls.push({channel:'weclone:chat',cloneId,message,history});return {success:true,reply:/Hello|weekend|park/.test(message)?'Sounds good. Let’s meet at three.':'可以，下午三点见。',meta:{cloneId,providerId:'demo-only',model:'synthetic-fixture'}}});
+ override('export:exportSessions',async(event,root,options)=>{
+   globalThis.__readmeCalls.push({channel:'export:exportSessions',root,options});
+   if(globalThis.__readmeProgressGate) {
+     event.sender.send('export:progress',{ taskId:'synthetic-export', current:1, total:4, phase:'exporting', currentSession:'演示会话' });
+     await new Promise(resolve=>{globalThis.__readmeFinishExport=resolve});
+     globalThis.__readmeTaskStatus={export:{status:'done',progress:100,finishedAt:Date.now(),message:'导出完成'}};
+     event.sender.send('task:statusChanged',globalThis.__readmeTaskStatus);
+   }
+   return {success:true,successCount:1,failCount:0,formatFolder:'TXT'};
+ });
  override('chat:enrichSessionsContactInfo',(_e,ids)=>({success:true,contacts:Object.fromEntries((ids||[]).map(id=>[id,{displayName:demoSessions().find(s=>s.username===id)?.displayName||'演示联系人',avatarUrl:''}]))}));
  globalThis.__readmeWindow=new BrowserWindow({width:1360,height:900,x:-4000,y:0,show:false,focusable:false,skipTaskbar:true,webPreferences:{preload:${JSON.stringify(preload)},offscreen:true,backgroundThrottling:false,contextIsolation:true,nodeIntegration:false}});
  await globalThis.__readmeWindow.loadFile(${JSON.stringify(join(root, 'dist/index.html'))});
@@ -100,6 +112,7 @@ try {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   app = await _electron.launch({ executablePath: resolve('node_modules/electron/dist/electron.exe'), args: [join(work, 'main.cjs'), `--user-data-dir=${join(work, 'profile')}`], env, timeout: 60000 })
   const page = await app.firstWindow()
+  page.setDefaultTimeout(12000)
   page.on('pageerror', error => errors.push(String(error)))
   await page.waitForSelector('[data-tab="connect"]', { timeout: 30000 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -152,6 +165,65 @@ try {
       await page.locator('input').filter({visible:true}).first().fill('公园'); await page.locator('input').filter({visible:true}).first().press('Enter'); await page.waitForTimeout(600)
     }
     await capture(tab)
+    if (tab === 'webot') {
+      await page.locator('[data-webot-notes]').click()
+      await page.locator('.webot-note').first().waitFor()
+      await capture('webot-notes')
+      await page.locator('[data-tab="webot"]').click()
+    }
+    if(tab==='export') {
+      const start = page.getByRole('button', { name: '开始导出', exact: true })
+      const search = page.getByRole('searchbox', { name: '搜索导出会话' })
+      await page.locator('.export-session-row').first().waitFor()
+      if(await start.isEnabled()) throw Error('Empty selected-only export is enabled')
+      await search.fill('一家人')
+      const family = page.getByRole('button', { name: '一家人', exact: true })
+      await family.click()
+      await page.getByRole('button', { name: '全部会话', exact: true }).click()
+      if(!await family.isDisabled()) throw Error('Individual selection is still active in all-conversations mode')
+      await page.getByRole('button', { name: '仅选中', exact: true }).click()
+      if(await family.getAttribute('aria-pressed') !== 'true') throw Error('Selection was lost when changing scope')
+      await search.fill('张伟')
+      await page.getByRole('button', { name: '全选当前', exact: true }).click()
+      await search.clear()
+      await page.getByLabel('导出格式', { exact: true }).selectOption('json')
+      await page.getByLabel('目录结构', { exact: true }).selectOption('C')
+      await page.getByRole('button', { name: '自定义', exact: true }).click()
+      await page.getByLabel('导出开始时间', { exact: true }).fill('2026-10-01T10:00:01')
+      await page.getByLabel('导出结束时间', { exact: true }).fill('2026-10-01T15:00:01')
+      await capture('export-configured')
+      const pickerTop = await page.locator('.export-main').evaluate(element=>element.getBoundingClientRect().top)
+      await app.evaluate(()=>{globalThis.__readmeProgressGate=true})
+      await start.click()
+      await page.locator('.exp-progress-session').getByText('演示会话', { exact:true }).waitFor()
+      const runningTop = await page.locator('.export-main').evaluate(element=>element.getBoundingClientRect().top)
+      if(Math.abs(pickerTop-runningTop)>1) throw Error('Export progress moved the session picker')
+      if(!await page.locator('.exp-head').getByRole('button',{name:'取消导出',exact:true}).isEnabled()) throw Error('Running export cannot be cancelled')
+      const submitted=await app.evaluate(()=>globalThis.__readmeCalls.findLast(call=>call.channel==='export:exportSessions').options)
+      if(submitted.format!=='json'||submitted.exportWriteLayout!=='C'||submitted.dateRange.end-submitted.dateRange.start!==18000
+        ||submitted.sessionIds.length!==2||!submitted.sessionIds.includes('family@chatroom')) throw Error('Configured export lost its scope, date, format or layout at IPC')
+      await app.evaluate(()=>{globalThis.__readmeProgressGate=false;globalThis.__readmeFinishExport()})
+      await page.getByRole('heading',{name:'导出完成',exact:true}).waitFor()
+      const notice = page.locator('.toast').filter({hasText:'导出完成'})
+      if(!await notice.evaluate(element=>element.parentElement.parentElement===document.body)) throw Error('Export notice escaped its portal')
+      await notice.locator('.toast-close').click()
+      await notice.waitFor({state:'detached'})
+      if(Math.abs(pickerTop-await page.locator('.export-main').evaluate(element=>element.getBoundingClientRect().top))>1) throw Error('Dismissing export notice moved the session picker')
+      const progressbar = page.getByRole('progressbar', { name: '导出进度' })
+      if(await progressbar.getAttribute('aria-valuenow') !== '100') throw Error('Completed export showed partial progress')
+      checks.push('export-scope-filters-format-date-layout-and-stable-progress')
+    }
+    if(tab==='archive') {
+      if(await page.getByRole('button',{name:'新建归档',exact:true}).count()) await page.getByRole('button',{name:'新建归档',exact:true}).click()
+      const search = page.getByRole('searchbox', { name: '会话' })
+      await search.fill('一家人')
+      await page.getByRole('checkbox', { name: '一家人', exact: true }).check()
+      await search.fill('张伟')
+      await page.getByRole('checkbox', { name: '张伟', exact: true }).check()
+      await search.clear()
+      if(!await page.getByRole('checkbox', { name: '一家人', exact: true }).isChecked()) throw Error('Archive session selection was lost after searching')
+      checks.push('archive-session-search-and-multiple-selection')
+    }
     if(tab==='reader') {
       await page.getByRole('button',{name:'导出本会话',exact:true}).click()
       await page.getByLabel('导出开始时间',{exact:true}).fill('2026-10-01T10:00:01')
@@ -160,25 +232,19 @@ try {
       await capture('reader-export')
       await page.getByRole('button',{name:'按以上设置导出本会话',exact:true}).click()
       await page.waitForTimeout(300)
-      const exported=await app.evaluate(()=>globalThis.__readmeCalls.find(c=>c.channel==='export:exportSessions'))
+      const exported=await app.evaluate(()=>globalThis.__readmeCalls.findLast(c=>c.channel==='export:exportSessions'))
       if(exported?.options.mediaPolicy!=='original-only'||exported.options.dateRange.end-exported.options.dateRange.start!==18000)throw Error('Reader export options lost at IPC')
-      await page.getByRole('button',{name:'收起导出设置',exact:true}).click()
-      await page.getByRole('button',{name:'复制范围',exact:true}).click()
-      await page.locator('.reader-row[data-kind="text"]').first().click()
-      await page.getByRole('button',{name:'WeClone 回复草稿',exact:true}).click()
-      await page.getByLabel('选择草稿使用的分身').selectOption('clone-demo-1')
-      if(await page.getByRole('button',{name:'生成一次草稿',exact:true}).isEnabled())throw Error('Draft consent gate missing')
-      await page.getByRole('checkbox',{name:/我已审阅片段/}).check()
-      await page.getByRole('button',{name:'生成一次草稿',exact:true}).click()
-      await page.getByLabel('可编辑的回复草稿').waitFor()
-      const drafted=await app.evaluate(()=>globalThis.__readmeCalls.find(c=>c.channel==='weclone:chat'))
-      if(drafted?.guard.accountId!=='wxid_demo'||drafted.guard.sessionId!=='family@chatroom'||drafted.history.length!==0)throw Error('Reader draft account guard lost at IPC')
-      await page.locator('.reader-reply-output').scrollIntoViewIfNeeded()
-      await capture('reader-draft')
+      await page.locator('.reader-export-options').waitFor({ state: 'hidden' })
+      const clock=page.locator('.reader-row[data-kind="text"] .reader-time').first()
+      await clock.click()
+      await page.locator('body > .reader-action-layer .reader-actions').waitFor({state:'visible'})
+      await capture('reader-actions')
+      await page.keyboard.press('Escape')
+      await page.locator('.reader-action-layer').waitFor({state:'hidden'})
     }
   }
   if(requested.includes('settings')) {
-    for(const [label,file] of [['诊断','diagnostics'],['数据','settings-storage'],['外观','settings-appearance']]) {
+    for(const [label,file] of [['AI 服务','settings-ai'],['服务分配','settings-assign'],['诊断','diagnostics'],['数据','settings-storage'],['外观','settings-appearance']]) {
       await page.locator('.settings-nav-item').filter({has:page.getByText(label,{exact:true})}).click(); await page.waitForTimeout(700)
       if(file==='settings-storage') { await page.locator('.storage-settings > details > summary').click(); await page.locator('.storage-settings').evaluate(element=>element.scrollIntoView({block:'start'})) }
       await capture(file)
@@ -198,12 +264,19 @@ try {
     const fits=await page.locator('.reader-export-options').evaluate(element=>element.scrollWidth<=element.clientWidth+2)
     if(!fits)throw Error('Reader export options overflow at 930px')
     await capture('reader-narrow')
+    await page.keyboard.press('Escape')
+    await page.locator('.reader-export-options').waitFor({state:'hidden'})
     checks.push('reader-export-930px-no-horizontal-overflow')
     await app.evaluate(()=>globalThis.__readmeWindow.setContentSize(1360,852))
   }
   if(requested.includes('search')) {
     await page.locator('[data-tab="search"]').click()
-    await page.locator('.sp-semantic summary').click()
+    const filter = page.getByRole('button', { name: '筛选', exact: true })
+    await filter.click()
+    await page.getByRole('dialog', { name: '筛选条件' }).waitFor()
+    await page.keyboard.press('Escape')
+    if(await filter.getAttribute('aria-expanded')!=='false') throw Error('Filter picker did not dismiss')
+    await page.getByRole('button',{name:'语义模型设置'}).click()
     await page.getByRole('button',{name:'E5 聊天语义（query/query）',exact:true}).click()
     const prefixes=await page.locator('.sp-semantic-fields input').evaluateAll(inputs=>inputs.slice(3).map(input=>input.value))
     if(prefixes.length!==2||prefixes.some(prefix=>prefix!=='query: '))throw Error('Semantic preset lost preprocessing fields')
@@ -219,7 +292,7 @@ try {
     const local=page.locator('.ai-local-only input');
     await local.check();
     await page.locator('.ai-inspector-nav button').filter({hasText:'笔记'}).click();
-    await page.locator('.ai-inspector-nav button').filter({hasText:'范围'}).click();
+    await page.getByRole('button',{name:'数据范围与发送预览',exact:true}).click();
     if(!await local.isChecked())throw Error('Scope state lost on inspector navigation');
     await local.uncheck();
     await page.locator('.ai-input').fill('@');
@@ -241,9 +314,10 @@ try {
     await capture('ai-scope');
     await page.locator('.ai-inspector-nav button').filter({hasText:'调查'}).click();
     await capture('ai-coverage');
+    await page.getByRole('button', {name:'数据范围与发送预览',exact:true}).click();
     await page.getByRole('button',{name:'收起对话侧栏',exact:true}).click();
     await page.locator('.ai-context-boundary').waitFor({state:'hidden'});
-    await page.getByRole('button', {name:'数据范围与发送预览',exact:true}).click();
+    await page.getByRole('button',{name:'展开对话侧栏',exact:true}).click();
     await page.locator('.ai-context-boundary').waitFor({state:'visible'});
     checks.push('ai-secondary-controls-in-inspector','ai-scope-state-survives-inspector-navigation');
     await page.locator('[data-tab="settings"]').click();
@@ -269,21 +343,41 @@ try {
     await page.locator('.webot-editor').getByRole('button',{name:'取消',exact:true}).click();
     await page.locator('[data-tab="sns"]').click();
     await page.getByRole('button',{name:'导出',exact:true}).click();
-    await page.locator('[role="dialog"]').waitFor();
+    const snsExport = page.getByRole('dialog', { name: '导出朋友圈' });
+    await snsExport.waitFor();
+    await snsExport.getByRole('button', { name: '自定义', exact: true }).click();
+    await snsExport.getByLabel('开始日期', { exact: true }).fill('2026-10-03');
+    await snsExport.getByLabel('结束日期', { exact: true }).fill('2026-10-02');
+    await snsExport.getByRole('button', { name: '浏览…', exact: true }).click();
+    await snsExport.getByRole('button', { name: '开始导出', exact: true }).click();
+    await snsExport.getByRole('alert').getByText('开始日期不能晚于结束日期').waitFor();
+    await snsExport.getByLabel('结束日期', { exact: true }).fill('2026-10-04');
+    await snsExport.getByRole('alert').waitFor({ state: 'hidden' });
     await capture('sns-export-dialog');
     await page.keyboard.press('Escape');
-    // Close only the synthetic modal via its own cancel control if Escape is not implemented.
-    const dialogs=page.locator('[role="dialog"]');
-    if(await dialogs.count()) { const cancel=dialogs.getByRole('button',{name:'取消',exact:true}); if(await cancel.count()) await cancel.click(); }
+    await snsExport.waitFor({ state: 'hidden' });
     checks.push('webot-editor-and-sns-export-controls');
     await page.locator('[data-tab="weclone"]').click();
-    await page.locator('.analytics-big-card').first().click();
     await page.locator('.weclone-card').waitFor();
     await capture('weclone-manage');
     await page.getByRole('button',{name:'行为',exact:true}).first().click();
     await capture('weclone-behavior');
     await page.locator('.weclone-settings-dialog').getByRole('button',{name:'完成',exact:true}).click();
     checks.push('weclone-management-action-hierarchy');
+    await page.locator('[data-tab="poster"]').click()
+    const styleStep = page.locator('.poster-workflow-step[data-step="style"]')
+    await styleStep.waitFor()
+    if (!await styleStep.isDisabled()) throw Error('Empty poster can advance')
+    await page.getByRole('button',{name:'用示例预览'}).click()
+    await page.getByRole('button',{name:'3:4',exact:true}).click()
+    await page.waitForFunction(() => document.querySelector('.poster-stage .pp-page')?.offsetHeight === 1440)
+    await capture('poster-sample')
+    checks.push('poster-guard-and-actual-3-4-page')
+    await page.locator('[data-tab="sns"]').click()
+    await page.getByRole('button',{name:'制作海报',exact:true}).first().click()
+    await page.locator('.poster-stage .pp-page').first().waitFor()
+    await capture('poster-moment')
+    checks.push('moment-direct-poster')
 
 
     // Desktop app minimum width, rather than a mobile layout it does not support.
@@ -299,7 +393,7 @@ try {
     await page.getByRole('button',{name:'浅色',exact:true}).click();
     for(const tab of ['ai','webot','weclone','sns','archive','search','export','poster']) {
       await page.locator('[data-tab="'+tab+'"]').click();await page.waitForTimeout(150);
-      if(tab==='weclone') { if(await page.locator('.analytics-big-card').count())await page.locator('.analytics-big-card').first().click(); await page.locator('.weclone-card').waitFor(); }
+      if(tab==='weclone') { await page.locator('.weclone-card').waitFor(); }
       await capture(tab+'-light');
     }
     checks.push('all-major-control-surfaces-in-light-theme');
